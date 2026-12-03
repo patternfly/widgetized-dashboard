@@ -13,9 +13,10 @@ import {
   Title,
   Tooltip,
 } from '@patternfly/react-core';
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import CloseIcon from '@patternfly/react-icons/dist/esm/icons/close-icon';
 import GripVerticalIcon from '@patternfly/react-icons/dist/esm/icons/grip-vertical-icon';
+import PlusCircleIcon from '@patternfly/react-icons/dist/esm/icons/plus-circle-icon';
 import { WidgetMapping, WidgetConfiguration } from './types';
 
 export type WidgetDrawerProps = React.PropsWithChildren<{
@@ -33,23 +34,20 @@ export type WidgetDrawerProps = React.PropsWithChildren<{
   onWidgetDragStart?: (widgetType: string) => void;
   /** Callback when widget drag ends */
   onWidgetDragEnd?: () => void;
+  /** Callback when a widget is added with the keyboard */
+  onWidgetAdd?: (widgetType: string) => void;
+  /** Whether additions are unavailable because the layout is locked */
+  isDisabled?: boolean;
 }>;
 
-const WidgetWrapper = ({ widgetType, config, onDragStart, onDragEnd }: {
+const WidgetWrapper = ({ widgetType, config, onDragStart, onDragEnd, onAdd, isDisabled }: {
   widgetType: string;
   config?: WidgetConfiguration;
   onDragStart: (widgetType: string) => void;
   onDragEnd: () => void;
-}) => {
-  const headerActions = (
-    <Tooltip content={<p>Drag to add widget</p>}>
-      <Icon>
-        <GripVerticalIcon />
-      </Icon>
-    </Tooltip>
-  );
-
-  return (
+  onAdd?: (widgetType: string, event: React.MouseEvent<HTMLButtonElement>) => void;
+  isDisabled?: boolean;
+}) => (
     <Card
       onDragStart={(e) => {
         const nodeRect = (e.target as HTMLElement).getBoundingClientRect();
@@ -71,11 +69,37 @@ const WidgetWrapper = ({ widgetType, config, onDragStart, onDragEnd }: {
       onDragEnd={onDragEnd}
 
       unselectable="on"
-      draggable={true}
+      draggable={!isDisabled}
       className="pf-v6-widget-grid-tile"
       ouiaId={`add-widget-card-${config?.title || widgetType}`}
     >
-      <CardHeader className="pf-v6-widget-drawer__header" actions={{ actions: headerActions, hasNoOffset: true }}>
+      <CardHeader
+        className="pf-v6-widget-drawer__header"
+        actions={{
+          actions: (
+            <>
+              <Tooltip content={<p>Drag to add widget</p>}>
+                <Icon className="pf-v6-widget-drawer__drag-handle">
+                  <GripVerticalIcon />
+                </Icon>
+              </Tooltip>
+              {onAdd && (
+                <Button
+                  variant="plain"
+                  className="pf-v6-widget-drawer__add-button"
+                  icon={<PlusCircleIcon />}
+                  aria-label={`Add ${config?.title || widgetType} widget to dashboard`}
+                  isDisabled={isDisabled}
+                  onClick={(event) => onAdd(widgetType, event)}
+                  data-widget-add="true"
+                  data-widget-type={widgetType}
+                />
+              )}
+            </>
+          ),
+          hasNoOffset: true,
+        }}
+      >
         <Flex className="pf-v6-widget-header-layout">
           {config?.icon && (
             <Icon size="md">
@@ -86,8 +110,7 @@ const WidgetWrapper = ({ widgetType, config, onDragStart, onDragEnd }: {
         </Flex>
       </CardHeader>
     </Card>
-  );
-};
+);
 
 const WidgetDrawer = ({
   children,
@@ -98,14 +121,51 @@ const WidgetDrawer = ({
   instructionText,
   onWidgetDragStart,
   onWidgetDragEnd,
+  onWidgetAdd,
+  isDisabled,
 }: WidgetDrawerProps) => {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<{ widgetType: string; nextWidgetTypes: string[] } | undefined>(undefined);
 
   // Use controlled state if provided, otherwise use internal state
   const isOpen = controlledIsOpen !== undefined ? controlledIsOpen : internalIsOpen;
   const setIsOpen = onOpenChange || setInternalIsOpen;
 
   const filteredWidgetMapping = Object.entries(widgetMapping).filter(([type]) => !currentlyUsedWidgets.includes(type));
+
+  const handleWidgetAdd = (widgetType: string, event: React.MouseEvent<HTMLButtonElement>) => {
+    const addButton = event.currentTarget;
+    const addButtons = Array.from(
+      drawerRef.current?.querySelectorAll<HTMLButtonElement>('[data-widget-add="true"]') ?? []
+    );
+    const nextWidgetTypes = addButtons
+      .slice(addButtons.indexOf(addButton) + 1)
+      .map((button) => button.getAttribute('data-widget-type'))
+      .filter((widgetType): widgetType is string => Boolean(widgetType));
+
+    pendingFocus.current = { widgetType, nextWidgetTypes };
+    onWidgetAdd?.(widgetType);
+  };
+
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending) {
+      return;
+    }
+    pendingFocus.current = undefined;
+
+    const getAddButton = (type: string) =>
+      Array.from(drawerRef.current?.querySelectorAll<HTMLButtonElement>('[data-widget-add="true"]') ?? [])
+        .find((button) => button.getAttribute('data-widget-type') === type);
+    const removedButton = getAddButton(pending.widgetType);
+    const nextButton =
+      pending.nextWidgetTypes.map(getAddButton).find(Boolean) ??
+      drawerRef.current?.querySelector<HTMLButtonElement>('[data-widget-add="true"]') ??
+      drawerRef.current?.querySelector<HTMLButtonElement>('.pf-v6-widget-drawer__close-button');
+
+    (removedButton ?? nextButton)?.focus();
+  }, [currentlyUsedWidgets]);
 
   const defaultInstructionText = `Add new and previously removed widgets by clicking the icon, then drag and drop to a new location. Drag the corners of the cards to resize widgets.`;
 
@@ -151,6 +211,8 @@ const WidgetDrawer = ({
                 config={widget.config}
                 onDragStart={(widgetType) => onWidgetDragStart?.(widgetType)}
                 onDragEnd={() => onWidgetDragEnd?.()}
+                onAdd={onWidgetAdd ? handleWidgetAdd : undefined}
+                isDisabled={isDisabled}
               />
             </GalleryItem>
           ))}
@@ -160,7 +222,7 @@ const WidgetDrawer = ({
 
   return (
     <>
-      {isOpen && <div>{panelContent}</div>}
+      {isOpen && <div ref={drawerRef}>{panelContent}</div>}
       {children}
     </>
   );

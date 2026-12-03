@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import WidgetDrawer from '../WidgetDrawer';
 import { WidgetMapping } from '../types';
@@ -39,6 +40,17 @@ describe('WidgetDrawer', () => {
       </WidgetDrawer>
     );
     expect(screen.queryByText('Widget A')).not.toBeInTheDocument();
+  });
+
+  it('does not render an add button when no add callback is provided', () => {
+    render(
+      <WidgetDrawer widgetMapping={widgetMapping} isOpen={true}>
+        <div>Dashboard</div>
+      </WidgetDrawer>
+    );
+
+    expect(screen.queryByRole('button', { name: /Add Widget A/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Widget A')).toBeInTheDocument();
   });
 
   it('renders all widgets in drawer when open with none in use', () => {
@@ -103,5 +115,71 @@ describe('WidgetDrawer', () => {
       </WidgetDrawer>
     );
     expect(screen.getByText(/Add new and previously removed widgets/)).toBeInTheDocument();
+  });
+
+  it('adds a widget with the keyboard', async () => {
+    const user = userEvent.setup();
+    const onWidgetAdd = jest.fn();
+
+    render(
+      <WidgetDrawer
+        widgetMapping={widgetMapping}
+        isOpen={true}
+        onWidgetAdd={onWidgetAdd}
+      >
+        <div>Dashboard</div>
+      </WidgetDrawer>
+    );
+
+    const addButton = screen.getByRole('button', { name: /Add Widget A/ });
+    expect(addButton).toHaveClass('pf-v6-widget-drawer__add-button');
+    addButton.focus();
+    await user.keyboard('{Enter}');
+
+    expect(onWidgetAdd).toHaveBeenCalledWith('widget-a');
+  });
+
+  it('does not add a widget when the draggable card is clicked', async () => {
+    const user = userEvent.setup();
+    const onWidgetAdd = jest.fn();
+
+    render(
+      <WidgetDrawer
+        widgetMapping={widgetMapping}
+        isOpen={true}
+        onWidgetAdd={onWidgetAdd}
+      >
+        <div>Dashboard</div>
+      </WidgetDrawer>
+    );
+
+    await user.click(screen.getByText('Widget A'));
+
+    expect(onWidgetAdd).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to the next add button after a widget is added', async () => {
+    const user = userEvent.setup();
+    const view = render(
+      <WidgetDrawer widgetMapping={widgetMapping} isOpen={true} onWidgetAdd={() => undefined}>
+        <div>Dashboard</div>
+      </WidgetDrawer>
+    );
+
+    screen.getByRole('button', { name: /Add Widget A/ }).focus();
+    await user.keyboard('{Enter}');
+
+    view.rerender(
+      <WidgetDrawer
+        widgetMapping={widgetMapping}
+        currentlyUsedWidgets={['widget-a']}
+        isOpen={true}
+        onWidgetAdd={() => undefined}
+      >
+        <div>Dashboard</div>
+      </WidgetDrawer>
+    );
+
+    expect(screen.getByRole('button', { name: /Add Widget B/ })).toHaveFocus();
   });
 });
